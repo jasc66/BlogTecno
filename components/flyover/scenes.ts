@@ -13,20 +13,11 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 
-type Rng = () => number
+import type { BuildContext, Rng, SceneBuilder } from 'scroll-flyover'
 
-export interface BuildOptions {
-  shapeLanguage: string
-  performance: 'rich' | 'light'
-  rng: Rng
-  palette: { colors: string[]; accent: string }
-}
-
-type Builder = (
-  materials: THREE.MeshStandardMaterial[],
-  textures: Record<string, THREE.Texture | null>,
-  options: BuildOptions,
-) => THREE.Group
+/** Los tipos vienen del paquete desde scroll-flyover 1.8.1. */
+export type BuildOptions = BuildContext
+type Builder = SceneBuilder
 
 /** Índices con nombre sobre la paleta, para que los builders no usen números mágicos. */
 const DEEP = 0 // #0a0a0a — casco del túnel
@@ -265,10 +256,14 @@ export const buildNucleo: Builder = (materials, _textures, { rng, palette }) => 
   const g = new THREE.Group()
   g.add(buildTunnelRing(materials, rng, 9))
 
+  // `accent` es opcional en el config del motor; este build siempre lo pasa,
+  // pero si faltara se usa el verde de marca de la paleta.
+  const accent = palette.accent ?? palette.colors[ACCENT]
+
   // El núcleo: nodo hexagonal grande, emisivo por encima del umbral de bloom.
   const coreMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(palette.accent),
-    emissive: new THREE.Color(palette.accent),
+    color: new THREE.Color(accent),
+    emissive: new THREE.Color(accent),
     emissiveIntensity: 1.3,
     roughness: 0.25,
     metalness: 0.4,
@@ -278,7 +273,7 @@ export const buildNucleo: Builder = (materials, _textures, { rng, palette }) => 
   g.add(core)
 
   // Cáscara fresnel ligeramente escalada — el borde brillante del núcleo.
-  const shell = new THREE.Mesh(core.geometry, makeFresnelMaterial(palette.accent))
+  const shell = new THREE.Mesh(core.geometry, makeFresnelMaterial(accent))
   shell.scale.multiplyScalar(1.07)
   core.add(shell)
 
@@ -330,9 +325,14 @@ export const buildComunidad: Builder = (materials, _textures, { rng, performance
   exit.position.x = 8
   g.add(exit)
 
+  // Antes la deriva era `x += sin(...) * 0.004` por frame: dependía de cuántos
+  // frames se habían dibujado, iba más rápido en pantallas de 120 Hz y
+  // renderAt() no podía repetir un frame. Es el mismo movimiento a 60 fps
+  // (0.004 * 60 / 0.5 = 0.48), escrito en función de `elapsed`.
+  const baseX = nodes.map((node) => node.position.x)
   g.userData.tick = (elapsed: number) => {
     nodes.forEach((node, i) => {
-      node.position.x += Math.sin(elapsed * 0.5 + i) * 0.004
+      node.position.x = baseX[i] + 0.48 * (Math.cos(i) - Math.cos(elapsed * 0.5 + i))
     })
     exit.rotation.z = elapsed * 0.4
   }

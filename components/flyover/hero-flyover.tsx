@@ -13,6 +13,9 @@
 import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { mountScrollFlyover } from 'scroll-flyover'
+// Ruta directa y no 'scroll-flyover/effects': con moduleResolution "node" de
+// este tsconfig, TypeScript no lee el campo exports del paquete.
+import { createEffects } from 'scroll-flyover/references/scrub-effects.js'
 import {
   buildSignal,
   buildNoticias,
@@ -102,7 +105,10 @@ const SCENES = [
     title: 'La conversación sigue aquí',
     body: 'Únete a debates con lectores, investigadores y desarrolladores que construyen lo que cubrimos.',
     tags: ['Comunidad'],
+    // Desde scroll-flyover 1.6.0 el CTA es un enlace real: funciona con teclado,
+    // con clic medio y sin depender del texto del botón.
     cta: 'Unirse al foro',
+    ctaHref: '/foro',
   },
 ]
 
@@ -131,6 +137,13 @@ export function HeroFlyover() {
       performance: 'rich', // el motor degrada solo a 'light' en móvil / puntero grueso
       seed: SEED,
       layout: layoutCorridor,
+      // Profundidad de campo (scroll-flyover 1.10.0): nítido mientras la cámara
+      // se detiene en una escena y suave entre escenas. El motor la apaga solo
+      // en móviles y punteros gruesos, y con prefers-reduced-motion.
+      effects: createEffects({ depthOfField: true }),
+      // El motor avisa cuando ya hay algo en pantalla: el primer frame, o la
+      // tarjeta de respaldo si no hay WebGL2 (scroll-flyover 1.11.0).
+      onReady: () => setReady(true),
       scenes: SCENES,
       // Los strings propios del motor son inglés por defecto; el sitio es es-ES.
       labels: {
@@ -138,38 +151,9 @@ export function HeroFlyover() {
       },
     })
 
-    // Retirada del loader. El motor no expone un callback de "primer frame", y
-    // un temporizador fijo se equivoca en las dos direcciones: en un portátil
-    // rápido tapa un hero que ya estaba listo, y en un móvil lento descubre un
-    // lienzo todavía negro. La señal real es el <canvas>: existe cuando el
-    // motor ya compiló shaders y montó la escena. Dos rAF después de verlo, el
-    // primer render ya se ha pintado.
-    //
-    // El timeout sigue ahí como red de seguridad: sin WebGL2 el motor pinta su
-    // tarjeta de fallback y no crea ningún canvas, así que esperar al canvas
-    // sin más dejaría el loader encima para siempre.
-    let raf1 = 0
-    let raf2 = 0
-    const reveal = () => {
-      raf1 = requestAnimationFrame(() => {
-        raf2 = requestAnimationFrame(() => setReady(true))
-      })
-    }
-
-    const canvas = container.querySelector('canvas')
-    let observer: MutationObserver | null = null
-    if (canvas) {
-      reveal()
-    } else {
-      observer = new MutationObserver(() => {
-        if (container.querySelector('canvas')) {
-          observer?.disconnect()
-          reveal()
-        }
-      })
-      observer.observe(container, { childList: true, subtree: true })
-    }
-    const safetyTimer = window.setTimeout(() => setReady(true), 4000)
+    // Red de seguridad por si el motor no llegara a avisar (por ejemplo, un error
+    // al compilar shaders): el loader nunca debe quedarse encima para siempre.
+    const safetyTimer = window.setTimeout(() => setReady(true), 6000)
 
     // El banner se desvanece con el scroll para dejarle el sitio al panel del
     // motor. Se lee en rAF y no directamente en el handler porque 'scroll' se
@@ -187,24 +171,10 @@ export function HeroFlyover() {
     window.addEventListener('scroll', onScroll, { passive: true })
     onScroll() // el navegador puede restaurar el scroll a media página al recargar
 
-    // El CTA de la última escena lo escribe el motor en su propio DOM, así que
-    // se le engancha la navegación aquí en vez de duplicar el overlay.
-    const goToForo = () => {
-      window.location.href = '/foro'
-    }
-    const ctaButtons = Array.from(container.querySelectorAll('button')).filter(
-      (b) => b.textContent?.trim() === 'Unirse al foro',
-    )
-    ctaButtons.forEach((b) => b.addEventListener('click', goToForo))
-
     return () => {
       window.clearTimeout(safetyTimer)
-      cancelAnimationFrame(raf1)
-      cancelAnimationFrame(raf2)
       cancelAnimationFrame(scrollRaf)
-      observer?.disconnect()
       window.removeEventListener('scroll', onScroll)
-      ctaButtons.forEach((b) => b.removeEventListener('click', goToForo))
       handle.dispose()
     }
   }, [])
@@ -230,12 +200,13 @@ export function HeroFlyover() {
           así que cualquier hijo nuestro ahí sería frágil. `fixed` lo alinea con
           el canvas, que también está pineado a la ventana durante todo el hero.
 
-          Es puramente decorativo para la accesibilidad: el <h1> real y el resto
+          El texto es decorativo para la accesibilidad: el <h1> real y el resto
           del copy ya existen como HTML semántico en el bloque SEO del motor y
           en las secciones de debajo, así que anunciarlo otra vez sólo duplicaría
-          el título para un lector de pantalla. */}
+          el título para un lector de pantalla. Por eso aria-hidden va en el
+          texto y no en el contenedor: los dos enlaces sí se pueden enfocar, y un
+          enlace enfocable dentro de aria-hidden queda mudo para el lector. */}
       <div
-        aria-hidden="true"
         className="pointer-events-none fixed inset-0 z-30 flex flex-col items-center justify-center px-6 text-center"
         style={{
           opacity: bannerOpacity,
@@ -244,16 +215,16 @@ export function HeroFlyover() {
           visibility: bannerOpacity <= 0.01 ? 'hidden' : 'visible',
         }}
       >
-        <span className="mb-5 inline-flex items-center gap-2 rounded-full border border-[#4ade80]/40 bg-[#0a0a0a]/60 px-4 py-1.5 text-xs font-medium uppercase tracking-[0.18em] text-[#4ade80] backdrop-blur-md">
+        <span aria-hidden="true" className="mb-5 inline-flex items-center gap-2 rounded-full border border-[#4ade80]/40 bg-[#0a0a0a]/60 px-4 py-1.5 text-xs font-medium uppercase tracking-[0.18em] text-[#4ade80] backdrop-blur-md">
           <span className="h-1.5 w-1.5 rounded-full bg-[#4ade80]" />
           Blog de tecnología y ciencia
         </span>
 
-        <p className="text-[clamp(2.6rem,9vw,5.5rem)] font-bold leading-[0.95] tracking-tight text-white drop-shadow-[0_2px_24px_rgba(0,0,0,0.85)]">
+        <p aria-hidden="true" className="text-[clamp(2.6rem,9vw,5.5rem)] font-bold leading-[0.95] tracking-tight text-white drop-shadow-[0_2px_24px_rgba(0,0,0,0.85)]">
           Tech<span className="text-[#4ade80]">Insight</span>
         </p>
 
-        <p className="mt-5 max-w-xl text-[clamp(1rem,2.4vw,1.25rem)] leading-relaxed text-white/90 drop-shadow-[0_2px_16px_rgba(0,0,0,0.95)]">
+        <p aria-hidden="true" className="mt-5 max-w-xl text-[clamp(1rem,2.4vw,1.25rem)] leading-relaxed text-white/90 drop-shadow-[0_2px_16px_rgba(0,0,0,0.95)]">
           Noticias, análisis y debates sobre las tecnologías que están
           transformando nuestro mundo.
         </p>
@@ -275,7 +246,7 @@ export function HeroFlyover() {
           </a>
         </div>
 
-        <span className="mt-12 flex flex-col items-center gap-2 text-[0.7rem] uppercase tracking-[0.2em] text-white/85 drop-shadow-[0_1px_10px_rgba(0,0,0,0.95)]">
+        <span aria-hidden="true" className="mt-12 flex flex-col items-center gap-2 text-[0.7rem] uppercase tracking-[0.2em] text-white/85 drop-shadow-[0_1px_10px_rgba(0,0,0,0.95)]">
           Desplázate para recorrerlo
           <span className="flex h-9 w-5 justify-center rounded-full border border-white/40 pt-1.5">
             <span className="h-1.5 w-1 animate-bounce rounded-full bg-white/80" />
